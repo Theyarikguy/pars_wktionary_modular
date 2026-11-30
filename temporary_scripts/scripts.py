@@ -56,7 +56,7 @@ def categorize_adjective_synonyms(db: Session) -> dict[str, list[str]]:
     no_article: list[str] = []
     one_meaning: list[str] = []
     many_meanings: list[str] = []
-
+    
     for syn in synonyms:
         if syn not in existing_titles:
             no_article.append(syn)

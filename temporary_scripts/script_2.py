@@ -6,7 +6,7 @@ from database.database_models import Sense, Synonym, Word
 
 from database.connection import SessionLocal
 with SessionLocal() as db:
-    select_target(db, target = "украинский")
+    select_target(db, target = "горячий")
 
 with SessionLocal() as db:
     total = db.scalar(
