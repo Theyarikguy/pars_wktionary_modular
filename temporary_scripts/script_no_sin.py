@@ -1,56 +1,20 @@
-"""
-Сравнивает статью из дампа Викисловаря с тем, что сохранено в БД.
-Выводит:
-  - wikitext статьи из дампа
-  - записи Word / Sense из БД
-  - синонимы из БД: по каждому значению + общий список
-
-Слово задаётся в переменной TITLE ниже.
-"""
-
-import bz2
+"""Сравнение статьи из дампа со значениями и синонимами в БД."""
+import argparse
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+if __package__ in (None, ''):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import mwxml
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from database.connection import SessionLocal
 from database.database_models import Sense, Word
+from main import PATH, get_article_by_title
 
+LANG = 'ru'
 
-# ---------------------------------------------------------------------------
-# НАСТРОЙКИ
-# ---------------------------------------------------------------------------
-
-TITLE = "пачка"
-LANG = "ru"
-PATH = "ruwiktionary-20260101-pages-articles-multistream.xml.bz2"
-
-
-# ---------------------------------------------------------------------------
-# 1. Чтение статьи из дампа
-# ---------------------------------------------------------------------------
-
-def get_article_from_dump(dump_path: str, title: str) -> str | None:
-    with bz2.open(dump_path, "rb") as f:
-        dump = mwxml.Dump.from_file(f)
-        for page in dump:
-            if page.title != title:
-                continue
-            last_rev = None
-            for rev in page:
-                last_rev = rev
-            return last_rev.text if last_rev else None
-    return None
-
-
-# ---------------------------------------------------------------------------
-# 2. Чтение данных из БД
-# ---------------------------------------------------------------------------
 
 def get_words_from_db(title: str, lang: str | None = LANG) -> list[Word]:
     with SessionLocal() as db:
@@ -69,17 +33,17 @@ def get_words_from_db(title: str, lang: str | None = LANG) -> list[Word]:
 # 3. Печать
 # ---------------------------------------------------------------------------
 
-def print_article(wikitext: str) -> None:
+def print_article(wikitext: str, title: str) -> None:
     print("=" * 72)
-    print(f"WIKITEXT ИЗ ДАМПА: {TITLE!r}")
+    print(f"WIKITEXT ИЗ ДАМПА: {title!r}")
     print("=" * 72)
     print(wikitext)
     print()
 
 
-def print_db(words: list[Word]) -> None:
+def print_db(words: list[Word], title: str) -> None:
     print("=" * 72)
-    print(f"ЗАПИСИ В БД: {TITLE!r} (lang={LANG})")
+    print(f"ЗАПИСИ В БД: {title!r} (lang={LANG})")
     print("=" * 72)
 
     if not words:
@@ -102,10 +66,10 @@ def print_db(words: list[Word]) -> None:
         print()
 
 
-def print_synonyms(words: list[Word]) -> None:
+def print_synonyms(words: list[Word], title: str) -> None:
     """Отдельный блок: синонимы из БД по каждому значению + общий список."""
     print("=" * 72)
-    print(f"СИНОНИМЫ ИЗ БД: {TITLE!r} (lang={LANG})")
+    print(f"СИНОНИМЫ ИЗ БД: {title!r} (lang={LANG})")
     print("=" * 72)
 
     if not words:
@@ -150,17 +114,20 @@ def print_synonyms(words: list[Word]) -> None:
 # ---------------------------------------------------------------------------
 
 def main() -> None:
-    print(f"Слово: {TITLE!r}\n")
-
-    wikitext = get_article_from_dump(PATH, TITLE)
-    if wikitext is None:
-        print(f"статья {TITLE!r} не найдена в {PATH}\n")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('title', nargs='?', default='пачка')
+    parser.add_argument('--dump', type=Path, default=Path(__file__).resolve().parents[1] / PATH)
+    args = parser.parse_args()
+    if not args.dump.is_file():
+        parser.error(f'Дамп не найден: {args.dump}')
+    text = get_article_by_title(str(args.dump), args.title)
+    if text is None:
+        print(f'Статья {args.title!r} не найдена в {args.dump}')
     else:
-        print_article(wikitext)
-
-    words = get_words_from_db(TITLE)
-    print_db(words)
-    print_synonyms(words)
+        print_article(text, args.title)
+    words = get_words_from_db(args.title)
+    print_db(words, args.title)
+    print_synonyms(words, args.title)
 
 
 if __name__ == '__main__':

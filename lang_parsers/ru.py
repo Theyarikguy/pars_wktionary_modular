@@ -2,8 +2,8 @@ import re
 from typing import Dict, List
 
 from common import (
-    HEADING_RE, clean_common, find_headings, numbered_until, split_lines,
-    split_synonyms,
+    clean_common, find_headings, numbered_until, split_lines,
+    split_synonyms, split_template_args as _split_template_args,
 )
 
 from lang_parsers.parser_types import Parser
@@ -18,12 +18,16 @@ RU_POS_BY_NAME = {
     'мест':     'Pronoun',
     'числ':     'Numeral',
     'предл':    'Preposition',
-    'prep'      'Preposition'
+    'prep':     'Preposition',
+    'conj':     'Conjunction',
+    'part':     'Particle',
+    'predic':   'Predicative',
     'союз':     'Conjunction',
     'част':     'Particle',
     'межд':     'Interjection',
     'interj':   'Interjection',
     'предик':   'Predicative',
+    'intro':    'Parenthetical',
     'вводн':    'Parenthetical',
     'прич':     'Participle',
     'деепр':    'Gerund',
@@ -33,6 +37,20 @@ RU_POS_BY_NAME = {
     'посл':     'Proverb',
     'abbrev':  'Abbreviation',
 
+}
+
+RU_POS_BY_HEADING = {
+    'существительное': 'Noun',
+    'прилагательное': 'Adjective',
+    'глагол': 'Verb',
+    'числительное': 'Numeral',
+    'местоимение': 'Pronoun',
+    'наречие': 'Adverb',
+    'вводное слово': 'Parenthetical',
+    'частица': 'Particle',
+    'предлог': 'Preposition',
+    'союз': 'Conjunction',
+    'междометие': 'Interjection',
 }
 
 RU_NON_POS_NAMES = {
@@ -94,59 +112,17 @@ def _iter_balanced_templates(text: str, name: str):
             else:
                 j += 1
 
-def _find_balanced_template(text: str, name: str) -> tuple[int, int] | None:
-    """Находит {{name ...}} с учётом вложенных {{...}}, возвращает (start, end)."""
-    pattern = re.compile(r'\{\{\s*' + re.escape(name) + r'(?=[\s\|}])')
-    m = pattern.search(text)
-    if not m:
-        return None
-    i = m.start()
-    depth = 0
-    j = i
-    while j < len(text) - 1:
-        if text[j:j + 2] == '{{':
-            depth += 1
-            j += 2
-        elif text[j:j + 2] == '}}':
-            depth -= 1
-            j += 2
-            if depth == 0:
-                return (i, j)
-        else:
-            j += 1
-    return None
-
-
-def _split_template_args(body: str) -> list[str]:
-    """Разбивает 'a=1|b=2|c={{x|y}}' по | верхнего уровня."""
-    parts, current = [], []
-    depth = 0
-    i = 0
-    while i < len(body):
-        if body[i:i + 2] == '{{':
-            depth += 1
-            current.append('{{')
-            i += 2
-        elif body[i:i + 2] == '}}':
-            depth -= 1
-            current.append('}}')
-            i += 2
-        elif body[i] == '|' and depth == 0:
-            parts.append(''.join(current))
-            current = []
-            i += 1
-        else:
-            current.append(body[i])
-            i += 1
-    parts.append(''.join(current))
-    return parts
-
-
 def _parse_semantika_value(value: str) -> list[str]:
     """Значение параметра синонимы=... → список строк."""
     value = value.strip()
     if not value or value in {'—', '-', '?'}:
         return []
+
+    # Вложенная группа может содержать помету и несколько слов.
+    for start, end in reversed(list(_iter_balanced_templates(value, 'синонимы'))):
+        args = _split_template_args(value[start + 2:end - 2])[1:]
+        words = [arg for arg in args if not re.match(r'^\s*[^{}|=]+=', arg)]
+        value = value[:start] + ', '.join(words) + value[end:]
 
     # {{помета|частичн.}}: [[луг]] → [[луг]]
     value = re.sub(
@@ -172,21 +148,49 @@ def _parse_semantika_value(value: str) -> list[str]:
 
 def _extract_semantika_synonyms(line: str) -> list[str]:
     """Синонимы из {{семантика|синонимы=...}} в строке определения."""
-    span = _find_balanced_template(line, 'семантика')
-    if span is None:
-        return []
+    synonyms = []
+    for start, end in _iter_balanced_templates(line, 'семантика'):
+        for arg in _split_template_args(line[start + 2:end - 2])[1:]:
+            key, sep, val = arg.partition('=')
+            if sep and key.strip() == 'синонимы':
+                synonyms.extend(_parse_semantika_value(val))
+    return synonyms
 
-    body = line[span[0] + 2:span[1] - 2]
-    if body.startswith('семантика'):
-        body = body[len('семантика'):]
-        if body.startswith('|'):
-            body = body[1:]
 
-    for arg in _split_template_args(body):
-        key, sep, val = arg.partition('=')
-        if sep and key.strip() == 'синонимы':
-            return _parse_semantika_value(val)
-    return []
+def _example_text(value: str) -> str:
+    """Сохраняет выделенное слово и пунктуацию, включая конец цитаты."""
+    value = re.sub(r'<!--.*?-->|<ref\b[^>]*>.*?</ref>', '', value, flags=re.S)
+    value = value.replace('{{итд}}', 'и т. д.').replace('{{итп}}', 'и т. п.')
+    value = re.sub(r'\{\{(?:выдел|razr)\|([^{}]*)\}\}', r'\1', value)
+    value = re.sub(r'\{\{-{1,2}\}\}', ' — ', value)
+    value = re.sub(r'\{\{[lL]\}\}', '…', value)
+    value = re.sub(r'\[\[(?:[^\]|]*\|)?([^\]]+)\]\]', r'\1', value)
+    value = re.sub(r"<[^>]+>|'{2,5}", '', value)
+    return ' '.join(value.split())
+
+
+def _extract_examples(raw: str) -> list[dict]:
+    examples = []
+    raw = re.sub(r'<!--.*?-->', '', raw, flags=re.S)
+    for start, end in _iter_balanced_templates(raw, 'пример'):
+        template = raw[start:end]
+        named = ''
+        positional = None
+        for arg in _split_template_args(template[2:-2])[1:]:
+            match = re.match(r'^\s*([\w ]+?)\s*=', arg)
+            if match:
+                if match[1] == 'текст':
+                    named = arg[match.end():].strip()
+                elif match[1] == '1':
+                    positional = arg[match.end():].strip()
+            elif positional is None:
+                positional = arg.strip()
+
+        text = _example_text(named or positional or '')
+        if text and text not in {'?', '—', '-'}:
+            examples.append({'text': text})
+    return examples
+
 
 def _get_section(wikitext: str, lang: str = 'ru') -> str:
     lines = split_lines(wikitext)
@@ -247,6 +251,7 @@ def _senses_from_heading(
             'no': k + 1,
             'definition': clean_wikitext(raw),
             'synonyms': merged,
+            'examples': _extract_examples(raw),
         }
 
     return [build(p) for p in enumerate(definitions)]
@@ -255,9 +260,29 @@ def _senses_from_heading(
 def _parse_meanings(wikitext: str) -> list[dict]:
     section = _get_section(wikitext, 'ru')
     lines = section.splitlines()
-    headings = find_headings(lines)
+    # Каждый заголовок второго уровня открывает отдельный блок омонима.
+    boundaries = [i for i, level, title in find_headings(lines)
+                  if level == 2 and title not in {'Значение', 'Синонимы'}]
+    boundaries.append(len(lines))
+    result = []
+    start = 0
+    for end in boundaries:
+        result.extend(_parse_block(lines[start:end]))
+        start = end
+    return result
 
-    pos = _detect_pos(section)
+
+def _parse_block(lines: list[str]) -> list[dict]:
+    headings = find_headings(lines)
+    first = next((i for i, _, title in headings if title == 'Значение'), None)
+    if first is None:
+        return []
+    pos = _detect_pos('\n'.join(lines[:first]))
+    if pos is None and headings[0][1] == 2:
+        # Например, {{з|(глагол II)}} без стандартного шаблона морфологии.
+        label = re.search(r'\(([^()]+?)(?:\s+[IVX]+)?\)', headings[0][2])
+        if label:
+            pos = RU_POS_BY_HEADING.get(label.group(1).lower())
 
     result: list[dict] = []
     for idx, (_, _, title) in enumerate(headings):
@@ -269,23 +294,17 @@ def _parse_meanings(wikitext: str) -> list[dict]:
                 'pos': pos,
                 'definition': item['definition'],
                 'synonyms': item['synonyms'],
+                'examples': item['examples'],
             })
     return result
 
-
-def _extract(wikitext: str, title: str) -> dict:
-    return {
-        'title': title,
-        'meanings': _parse_meanings(wikitext),
-    }
-
-# --- значение парсера ---
 
 def _matches(text: str) -> bool:
     return any(
         (m := LANG_RU_RE.match(line.strip())) and m.group(1).lower() == 'ru'
         for line in text.splitlines()
     )
+
 
 def _detect_pos(section: str) -> str | None:
     # 1) шаблоны с языковым суффиксом: {{сущ-ru}}, {{прил ru}}, {{adv ru}}
@@ -315,33 +334,12 @@ def _detect_pos(section: str) -> str | None:
 
     return None
 
+
 def _extract(wikitext: str, title: str) -> dict:
     return {
         'title': title,
         'meanings': _parse_meanings(wikitext),
     }
-
-def _find_balanced_template(text: str, name: str) -> tuple[int, int] | None:
-    """Находит {{name ...}} с учётом вложенных {{...}}, возвращает (start, end)."""
-    pattern = re.compile(r'\{\{\s*' + re.escape(name) + r'(?=[\s\|}])')
-    m = pattern.search(text)
-    if not m:
-        return None
-    i = m.start()
-    depth = 0
-    j = i
-    while j < len(text) - 1:
-        if text[j:j + 2] == '{{':
-            depth += 1
-            j += 2
-        elif text[j:j + 2] == '}}':
-            depth -= 1
-            j += 2
-            if depth == 0:
-                return (i, j)
-        else:
-            j += 1
-    return None
 
 
 RU_PARSER = Parser(code='ru', matches=_matches, extract=_extract)

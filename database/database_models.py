@@ -38,6 +38,11 @@ class Sense(Base):
     definition: Mapped[str] = mapped_column(Text)
 
     word: Mapped['Word'] = relationship(back_populates='senses')
+    examples: Mapped[list['Example']] = relationship(
+        back_populates='sense',
+        cascade='all, delete-orphan',
+        order_by='Example.example_no',
+    )
     synonyms: Mapped[list['Synonym']] = relationship(
         back_populates='sense',
         cascade='all, delete-orphan',
@@ -63,3 +68,13 @@ class Synonym(Base):
 
     def __repr__(self) -> str:
         return f'<Synonym id={self.id} text={self.synonym!r}>'
+
+
+class Example(Base):
+    __tablename__ = 'example'
+
+    sense_id: Mapped[int] = mapped_column(ForeignKey('sense.id'), primary_key=True)
+    example_no: Mapped[int] = mapped_column(primary_key=True)
+    text: Mapped[str] = mapped_column(Text)
+
+    sense: Mapped['Sense'] = relationship(back_populates='examples')

@@ -50,8 +50,17 @@ def numbered_until(lines: List[str], start: int, level: int) -> List[str]:
         m = HEADING_RE.match(lines[i])
         if m and len(m.group(1)) <= level:
             break
-        if lines[i].startswith('# ') and not lines[i].startswith('##'):
-            out.append(lines[i][1:].strip())
+        if lines[i].startswith('# '):
+            parts = [lines[i][1:].strip()]
+            depth = parts[0].count('{{') - parts[0].count('}}')
+            while depth > 0 and i + 1 < len(lines):
+                line = lines[i + 1]
+                if line.startswith('#') or HEADING_RE.match(line):
+                    break
+                i += 1
+                parts.append(line.strip())
+                depth += line.count('{{') - line.count('}}')
+            out.append(' '.join(parts))
         i += 1
     return out
 
@@ -66,3 +75,22 @@ def split_synonyms(text: str) -> List[str]:
             seen.add(p)
             result.append(p)
     return result
+
+def split_template_args(body: str) -> list[str]:
+    """Разделяет параметры по | вне вложенных шаблонов и вики-ссылок."""
+    parts = []
+    start = 0
+    closing = []
+    for match in re.finditer(r'\{\{|\}\}|\[\[|\]\]|\|', body):
+        token = match.group()
+        if token == '{{':
+            closing.append('}}')
+        elif token == '[[':
+            closing.append(']]')
+        elif closing and token == closing[-1]:
+            closing.pop()
+        elif token == '|' and not closing:
+            parts.append(body[start:match.start()])
+            start = match.end()
+    parts.append(body[start:])
+    return parts

@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     DB_ENGINE_MAX_OVERFLOW: int = 10
     DB_ENGINE_POOL_TIMEOUT: int = 30
 
-    SECRET_KEY: str = "GLpxkvV5puJp8F9zvJWnOf0SFCm9cWP8xLuvlDSfF1w"
+    SECRET_KEY: str | None = None
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
 

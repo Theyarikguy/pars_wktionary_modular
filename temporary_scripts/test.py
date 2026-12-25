@@ -1,16 +1,24 @@
-import os
+"""Проверка активного подключения без вывода пароля и параметров URL."""
+import sys
 from pathlib import Path
 
-import database.config as cfg
-from database.config import settings
+if __package__ in (None, ''):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from database.connection import engine
 
-print("cwd:              ", os.getcwd())
-print("config file:      ", cfg.__file__)
-print("settings type:    ", type(settings).__name__)
-print("settings.URL:     ", settings.DATABASE_URL)
-print("engine.url:       ", engine.url)
-print("engine db path:   ", engine.url.database)
-if engine.url.database:
-    print("resolved path:    ", Path(engine.url.database).resolve())
-    print("exists:           ", Path(engine.url.database).exists())
+
+def main() -> None:
+    url = engine.url
+    print('Рабочая папка:', Path.cwd())
+    print('Драйвер:', url.drivername)
+    if url.get_backend_name() == 'sqlite' and url.database not in (None, '', ':memory:'):
+        path = Path(url.database).resolve()
+        print('Файл базы:', path)
+        print('Существует:', path.exists())
+    else:
+        print('База:', url.database)
+
+
+if __name__ == '__main__':
+    main()

@@ -1,8 +1,8 @@
 from sqlalchemy.orm import Session, selectinload
 
-from database.database_models import Word, Sense, Synonym
+from database.database_models import Word, Sense, Synonym, Example
 
-from sqlalchemy import select,func
+from sqlalchemy import func, insert, inspect, select
 
 
 def save_batch(db: Session, batch: list[dict]) -> int:
@@ -61,6 +61,8 @@ def save_batch(db: Session, batch: list[dict]) -> int:
                     sense_no=counter,
                     definition=definition,
                     synonyms=synonyms,
+                    examples=[Example(example_no=n, **example)
+                              for n, example in enumerate(item.get('examples', []), 1)],
                 ))
 
             if not senses:
@@ -94,6 +96,9 @@ def select_target(db: Session, target: str):
         )
         .order_by(Word.lang, Word.pos)
     )
+    has_examples = inspect(db.connection()).has_table(Example.__tablename__)
+    if has_examples:
+        query = query.options(selectinload(Word.senses).selectinload(Sense.examples))
     words = db.execute(query).scalars().all()
 
     if not words:
@@ -109,4 +114,42 @@ def select_target(db: Session, target: str):
             syns = ', '.join(s.synonym for s in sense.synonyms) or '—'
             print(f"    {sense.sense_no}. {sense.definition} | синонимы: {syns}")
 
+            if has_examples:
+                for example in sense.examples:
+                    print(f'       ◆ {example.text}')
+
     return words
+
+def backfill_examples(db: Session, batch: list[dict]) -> tuple[int, int]:
+    """Дополняет только пустые наборы примеров при точном совпадении значения."""
+    pending = {}
+    for entry in batch:
+        counters = {}
+        for item in entry['meanings']:
+            definition = item['definition'].strip()
+            if not definition:
+                continue
+            key = (entry['title'], item['lang'], item['pos'])
+            counters[key] = counters.get(key, 0) + 1
+            if item.get('examples'):
+                pending[(*key, counters[key], definition)] = item['examples']
+
+    added = 0
+    titles = sorted({key[0] for key in pending})
+    for start in range(0, len(titles), 500):
+        query = (
+            select(Word.title, Word.lang, Word.pos, Sense.sense_no, Sense.definition,
+                   Sense.id, Sense.examples.any())
+            .join(Sense).where(Word.title.in_(titles[start:start + 500]))
+        )
+        rows = []
+        for *key, sense_id, populated in db.execute(query):
+            examples = pending.pop(tuple(key), None)
+            if examples and not populated:
+                rows.extend(dict(example, sense_id=sense_id, example_no=n)
+                            for n, example in enumerate(examples, 1))
+        if rows:
+            db.execute(insert(Example), rows)
+            added += len(rows)
+    db.commit()
+    return added, len(pending)

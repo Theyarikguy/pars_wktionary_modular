@@ -1,8 +1,8 @@
 import re
-from typing import Dict, List
+from typing import List
 
 from common import (
-    HEADING_RE, clean_common, find_headings, split_lines,
+    clean_common, find_headings, split_lines, split_template_args,
 )
 from functools import reduce
 from lang_parsers.parser_types import Parser
@@ -28,12 +28,12 @@ def _expand_templates(text: str) -> str:
         )
         text = re.sub(
             r'\{\{\s*lb\s*\|[^|}]+\|([^{}]*)\}\}',
-            lambda m: '(' + ', '.join(a.strip() for a in m.group(1).split('|') if a.strip()) + ')',
+            lambda m: '(' + ', '.join(a.strip() for a in split_template_args(m.group(1)) if a.strip()) + ')',
             text, flags=re.I,
         )
         text = re.sub(
             r'\{\{\s*(?:qualifier|q)\s*\|([^{}]*)\}\}',
-            lambda m: '(' + ', '.join(a.strip() for a in m.group(1).split('|') if a.strip()) + ')',
+            lambda m: '(' + ', '.join(a.strip() for a in split_template_args(m.group(1)) if a.strip()) + ')',
             text, flags=re.I,
         )
         text = re.sub(r'\{\{\s*tax(?:fmt|link)\s*\|([^|}]+)[^{}]*\}\}', r'\1', text, flags=re.I)
@@ -68,7 +68,7 @@ def _get_section(wikitext: str, lang: str = 'English') -> str:
 def _parse_syn_template(text: str) -> List[str]:
     result = []
     for m in re.finditer(r'\{\{\s*(?:synonyms?|syn)\s*\|([^{}]*)\}\}', text, re.I):
-        for arg in m.group(1).split('|')[1:]:
+        for arg in split_template_args(m.group(1))[1:]:
             s = clean_wikitext(arg).strip()
             if s and s not in result:
                 result.append(s)
@@ -132,20 +132,6 @@ def _parse_meanings(wikitext: str) -> list[dict]:
             })
 
     return result
-
-
-def _extract(wikitext: str, title: str) -> dict:
-    return {
-        'title': title,
-        'meanings': _parse_meanings(wikitext),
-    }
-
-
-def _extract(wikitext: str, title: str) -> dict:
-    return {
-        'title': title,
-        'lexemes': _parse_meanings(wikitext),
-    }
 
 
 def _matches(text: str) -> bool:
